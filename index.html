@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Cambios de Estado de la Materia</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Estilos personalizados para el slider */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 24px;
+            height: 24px;
+            background: #67e8f9; /* cyan-300 */
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid #0e7490; /* cyan-700 */
+            margin-top: -9px;
+        }
+        input[type=range]::-moz-range-thumb {
+            width: 24px;
+            height: 24px;
+            background: #67e8f9;
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid #0e7490;
+        }
+        .graph-grid {
+            stroke: rgba(100, 116, 139, 0.3); /* slate-500 con opacidad */
+            stroke-width: 1;
+            stroke-dasharray: 2 3;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-6xl bg-slate-800 rounded-2xl shadow-2xl p-6 md:p-8 flex flex-col gap-6">
+        
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Columna de Controles -->
+            <div class="lg:col-span-1 flex flex-col space-y-6">
+                <h1 class="text-2xl md:text-3xl font-bold text-cyan-400 text-center lg:text-left">Cambios de Estado</h1>
+                
+                <div>
+                    <label for="substance" class="block text-lg font-semibold mb-2 text-slate-300">Sustancia</label>
+                    <select id="substance" class="w-full bg-slate-700 border border-slate-600 rounded-lg p-3 text-white focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+                        <option value="agua">Agua (H₂O)</option>
+                        <option value="etanol">Etanol (C₂H₅OH)</option>
+                        <option value="nitrogeno">Nitrógeno (N₂)</option>
+                        <option value="oxigeno">Oxígeno (O₂)</option>
+                        <option value="hierro">Hierro (Fe)</option>
+                        <option value="oro">Oro (Au)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="energySlider" class="block text-lg font-semibold mb-2 text-slate-300">Control de Energía</label>
+                    <input type="range" id="energySlider" min="0" max="4000" value="1100" class="w-full h-4 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                    <div class="text-center text-xl font-bold mt-2 text-cyan-300" id="temp-display">20 °C</div>
+                </div>
+
+                <div class="bg-slate-900/50 p-4 rounded-lg flex-grow">
+                    <h2 class="text-xl font-bold text-cyan-400 mb-2">Descripción</h2>
+                    <p id="description" class="text-slate-300 text-sm md:text-base">
+                        Selecciona una sustancia y mueve el control de energía para observar qué ocurre con sus partículas.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Columna de Simulación -->
+            <div class="lg:col-span-2 bg-black rounded-xl overflow-hidden relative aspect-video lg:aspect-auto min-h-[300px]">
+                <canvas id="simulationCanvas"></canvas>
+                <div id="state-display" class="absolute top-4 left-4 bg-black/50 text-white text-xl font-bold px-4 py-2 rounded-lg">
+                    Estado: Líquido
+                </div>
+            </div>
+        </div>
+
+        <!-- Fila de Gráfica -->
+        <div class="bg-slate-900/50 p-4 rounded-lg">
+            <h2 class="text-xl font-bold text-cyan-400 mb-2">Gráfica de Calentamiento</h2>
+            <div class="w-full h-64 bg-black rounded-lg relative">
+                <canvas id="graphCanvas"></canvas>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- REFERENCIAS AL DOM ---
+            const simCanvas = document.getElementById('simulationCanvas');
+            const simCtx = simCanvas.getContext('2d');
+            const graphCanvas = document.getElementById('graphCanvas');
+            const graphCtx = graphCanvas.getContext('2d');
+            const energySlider = document.getElementById('energySlider');
+            const tempDisplay = document.getElementById('temp-display');
+            const substanceSelect = document.getElementById('substance');
+            const descriptionP = document.getElementById('description');
+            const stateDisplay = document.getElementById('state-display');
+
+            // --- CONFIGURACIÓN DE PARTÍCULAS ---
+            const particleCount = 80;
+            const particleRadius = 5;
+            let particles = [];
+
+            // --- PROPIEDADES DE LAS SUSTANCIAS ---
+            // Puntos en °C. Energía en unidades arbitrarias.
+            const substances = {
+                agua: { name: "Agua", melt: 0, boil: 100, color: 'rgba(56, 189, 248, 0.9)', minTemp: -50, maxTemp: 150, energyThresholds: { solid: 1000, fusion: 500, liquid: 500, boiling: 1500, gas: 500 } },
+                etanol: { name: "Etanol", melt: -114, boil: 78, color: 'rgba(192, 132, 252, 0.9)', minTemp: -150, maxTemp: 120, energyThresholds: { solid: 500, fusion: 400, liquid: 1800, boiling: 1000, gas: 300 } },
+                nitrogeno: { name: "Nitrógeno", melt: -210, boil: -196, color: 'rgba(165, 180, 252, 0.9)', minTemp: -220, maxTemp: -180, energyThresholds: { solid: 200, fusion: 300, liquid: 300, boiling: 800, gas: 2400 } },
+                oxigeno: { name: "Oxígeno", melt: -218, boil: -183, color: 'rgba(14, 165, 233, 0.9)', minTemp: -230, maxTemp: -170, energyThresholds: { solid: 200, fusion: 300, liquid: 800, boiling: 900, gas: 1800 } },
+                hierro: { name: "Hierro", melt: 1538, boil: 2862, color: 'rgba(252, 211, 77, 0.9)', minTemp: 20, maxTemp: 3000, energyThresholds: { solid: 1500, fusion: 500, liquid: 1000, boiling: 1000, gas: 0 } },
+                oro: { name: "Oro", melt: 1064, boil: 2856, color: 'rgba(251, 191, 36, 0.9)', minTemp: 20, maxTemp: 3000, energyThresholds: { solid: 1000, fusion: 500, liquid: 1200, boiling: 1300, gas: 0 } }
+            };
+            let currentSubstance = substances.agua;
+            let calculatedTemp = 0;
+
+            // --- INICIALIZACIÓN ---
+            function setupCanvases() {
+                const simContainer = simCanvas.parentElement;
+                simCanvas.width = simContainer.clientWidth;
+                simCanvas.height = simContainer.clientHeight;
+                
+                const graphContainer = graphCanvas.parentElement;
+                graphCanvas.width = graphContainer.clientWidth;
+                graphCanvas.height = graphContainer.clientHeight;
+                
+                initParticles();
+            }
+
+            function initParticles() {
+                particles = [];
+                const latticeSpacing = Math.min(simCanvas.width, simCanvas.height) / 10;
+                const offsetX = (simCanvas.width - 8 * latticeSpacing) / 2;
+                const offsetY = (simCanvas.height - 10 * latticeSpacing) / 2;
+
+                for (let i = 0; i < particleCount; i++) {
+                    const row = Math.floor(i / 8);
+                    const col = i % 8;
+                    particles.push({
+                        x: offsetX + col * latticeSpacing, y: offsetY + row * latticeSpacing,
+                        vx: 0, vy: 0,
+                        baseX: offsetX + col * latticeSpacing, baseY: offsetY + row * latticeSpacing,
+                        isGaseous: false 
+                    });
+                }
+            }
+
+            // --- LÓGICA PRINCIPAL ---
+            function calculateTemperatureFromEnergy(energy) {
+                const { melt, boil, minTemp, maxTemp, energyThresholds: E } = currentSubstance;
+                const e_fusion_start = E.solid;
+                const e_fusion_end = e_fusion_start + E.fusion;
+                const e_boiling_start = e_fusion_end + E.liquid;
+                const e_boiling_end = e_boiling_start + E.boiling;
+                
+                if (energy < e_fusion_start) { // Sólido
+                    return minTemp + (energy / e_fusion_start) * (melt - minTemp);
+                } else if (energy < e_fusion_end) { // Fusión
+                    return melt;
+                } else if (energy < e_boiling_start) { // Líquido
+                    const progress = (energy - e_fusion_end) / E.liquid;
+                    return melt + progress * (boil - melt);
+                } else if (energy < e_boiling_end) { // Ebullición
+                    return boil;
+                } else { // Gaseoso
+                    const progress = (energy - e_boiling_end) / E.gas;
+                    if (E.gas === 0) return boil;
+                    return boil + progress * (maxTemp - boil);
+                }
+            }
+            
+            function mainUpdate() {
+                const energy = parseFloat(energySlider.value);
+                calculatedTemp = calculateTemperatureFromEnergy(energy);
+                
+                const { melt, boil, energyThresholds: E } = currentSubstance;
+                const e_fusion_start = E.solid;
+                const e_fusion_end = e_fusion_start + E.fusion;
+                const e_boiling_start = e_fusion_end + E.liquid;
+                const e_boiling_end = e_boiling_start + E.boiling;
+
+                let state = '';
+                let description = '';
+
+                if (energy < e_fusion_start) {
+                    state = 'Sólido';
+                    description = `Por debajo de ${melt}°C, es un sólido. Las partículas solo vibran.`;
+                } else if (energy < e_fusion_end) {
+                    state = 'Fusión (Sólido + Líquido)';
+                    description = `A ${melt}°C, la sustancia se derrite. La energía rompe la estructura sólida. Coexisten sólido y líquido.`;
+                } else if (energy < e_boiling_start) {
+                    state = 'Líquido';
+                    description = `Entre ${melt}°C y ${boil}°C, es un líquido. Algunas partículas de la superficie se evaporan.`;
+                } else if (energy < e_boiling_end) {
+                    state = 'Ebullición (Líquido + Gas)';
+                    description = `A ${boil}°C, la sustancia hierve. La energía hace que las partículas escapen violentamente. Coexisten líquido y gas.`;
+                } else {
+                    state = 'Gaseoso';
+                    description = `Por encima de ${boil}°C, es un gas. Todas las partículas se mueven libremente.`;
+                }
+
+                tempDisplay.textContent = `${Math.round(calculatedTemp)} °C`;
+                descriptionP.textContent = description;
+                stateDisplay.textContent = `Estado: ${state}`;
+
+                drawSimulation(state, energy);
+                drawGraph(energy);
+
+                requestAnimationFrame(mainUpdate);
+            }
+
+            // --- LÓGICA DE DIBUJO ---
+            function drawSimulation(state, energy) {
+                simCtx.clearRect(0, 0, simCanvas.width, simCanvas.height);
+                particles.forEach(p => {
+                    updateParticle(p, state, energy);
+                    drawParticle(p);
+                });
+            }
+
+            function updateParticle(p, state, energy) {
+                const { energyThresholds: E } = currentSubstance;
+                let particleIsGaseous = p.isGaseous;
+
+                // Lógica para determinar si una partícula se convierte en gas
+                if (state === 'Líquido') {
+                    const liquidSurfaceY = simCanvas.height * 0.6; // Nivel de la superficie
+                    if (!particleIsGaseous && p.y < liquidSurfaceY && p.vy < -2.5 && Math.random() < 0.01) {
+                         particleIsGaseous = true;
+                    }
+                } else if (state.includes('Ebullición')) {
+                    const e_boiling_start = E.solid + E.fusion + E.liquid;
+                    const boilingProgress = (energy - e_boiling_start) / E.boiling;
+                    if (Math.random() < boilingProgress * 0.1) { // Aumenta la probabilidad de ser gas
+                        particleIsGaseous = true;
+                    }
+                } else if (state === 'Gaseoso') {
+                    particleIsGaseous = true;
+                } else if (state === 'Sólido') {
+                    particleIsGaseous = false;
+                }
+
+                p.isGaseous = particleIsGaseous;
+
+                // Aplicar físicas
+                if (p.isGaseous) {
+                    // Física de Gas
+                    const gasRange = currentSubstance.maxTemp - currentSubstance.boil;
+                    const energyFactor = 5 + (gasRange > 0 ? (calculatedTemp - currentSubstance.boil) / gasRange * 15 : 5);
+                    p.vx += (Math.random() - 0.5) * 0.3 * energyFactor;
+                    p.vy += (Math.random() - 0.5) * 0.3 * energyFactor;
+                    p.vx = Math.max(-8, Math.min(8, p.vx)); p.vy = Math.max(-8, Math.min(8, p.vy));
+                    p.x += p.vx; p.y += p.vy;
+                    if (p.x < particleRadius || p.x > simCanvas.width - particleRadius) { p.x = p.x < particleRadius ? particleRadius : simCanvas.width - particleRadius; p.vx *= -0.9; }
+                    if (p.y < particleRadius || p.y > simCanvas.height - particleRadius) { p.y = p.y < particleRadius ? particleRadius : simCanvas.height - particleRadius; p.vy *= -0.9; }
+                } else if (state.includes('Líquido') || state.includes('Fusión') || state.includes('Ebullición')) {
+                    // Física de Líquido
+                    const liquidRange = currentSubstance.boil - currentSubstance.melt;
+                    const agitation = state.includes('Ebullición') ? 12 : 6; // Mayor agitación en ebullición
+                    const energyFactor = 1 + (liquidRange > 0 ? (calculatedTemp - currentSubstance.melt) / liquidRange * agitation : 1);
+                    p.vx += (Math.random() - 0.5) * 0.5 * energyFactor;
+                    p.vy += (Math.random() - 0.5) * 0.5 * energyFactor;
+                    p.vx = Math.max(-5, Math.min(5, p.vx)); p.vy = Math.max(-5, Math.min(5, p.vy));
+                    p.x += p.vx; p.y += p.vy;
+                    // Gravedad simulada para mantener el líquido abajo
+                    p.vy += 0.15;
+                    if (p.y > simCanvas.height - particleRadius) { p.y = simCanvas.height - particleRadius; p.vy *= -0.3; }
+                    if (p.x < particleRadius || p.x > simCanvas.width - particleRadius) { p.vx *= -0.5; }
+                } else { // Sólido
+                    // Física de Sólido
+                    const vibrationRange = currentSubstance.melt - currentSubstance.minTemp;
+                    const vibration = 0.1 + (vibrationRange > 0 ? (calculatedTemp - currentSubstance.minTemp) / vibrationRange * 1.5 : 0.1);
+                    p.vx = (Math.random() - 0.5) * vibration;
+                    p.vy = (Math.random() - 0.5) * vibration;
+                    p.x += p.vx; p.y += p.vy;
+                    p.x += (p.baseX - p.x) * 0.1; p.y += (p.baseY - p.y) * 0.1;
+                }
+            }
+
+            function drawParticle(p) {
+                simCtx.beginPath();
+                simCtx.arc(p.x, p.y, particleRadius, 0, Math.PI * 2);
+                simCtx.fillStyle = currentSubstance.color;
+                simCtx.fill();
+                simCtx.shadowBlur = 8;
+                simCtx.shadowColor = currentSubstance.color;
+            }
+
+            function drawGraph(currentEnergy) {
+                const { melt, boil, minTemp, maxTemp } = currentSubstance;
+                const w = graphCanvas.width;
+                const h = graphCanvas.height;
+                const padding = 35;
+
+                graphCtx.clearRect(0, 0, w, h);
+                graphCtx.font = "12px Inter";
+                graphCtx.fillStyle = 'rgb(148, 163, 184)'; // slate-400
+                graphCtx.textAlign = "right";
+
+                graphCtx.beginPath();
+                graphCtx.moveTo(padding, padding / 2);
+                graphCtx.lineTo(padding, h - padding);
+                graphCtx.lineTo(w - padding, h - padding);
+                graphCtx.strokeStyle = 'rgb(148, 163, 184)';
+                graphCtx.stroke();
+                
+                graphCtx.save();
+                graphCtx.translate(padding / 2 - 5, h / 2);
+                graphCtx.rotate(-Math.PI/2);
+                graphCtx.textAlign = "center";
+                graphCtx.fillText("Temp (°C)", 0, 0);
+                graphCtx.restore();
+                
+                graphCtx.textAlign = "center";
+                graphCtx.fillText("Energía añadida", w / 2, h - 5);
+
+                const mapToGraph = (energy, temp) => {
+                    const tempRange = maxTemp - minTemp;
+                    const x = padding + (energy / energySlider.max) * (w - 2 * padding);
+                    const y = (h - padding) - (tempRange > 0 ? ((temp - minTemp) / tempRange) * (h - padding * 1.5) : (h - padding * 1.5) / 2);
+                    return { x, y: Math.max(padding / 2, Math.min(h - padding, y)) };
+                };
+
+                graphCtx.textAlign = "right";
+                const meltPoint = mapToGraph(0, melt);
+                const boilPoint = mapToGraph(0, boil);
+                graphCtx.beginPath();
+                graphCtx.setLineDash([2, 3]);
+                graphCtx.strokeStyle = 'rgba(252, 211, 77, 0.5)';
+                if (meltPoint.y < h - padding && meltPoint.y > padding/2) {
+                    graphCtx.moveTo(padding, meltPoint.y);
+                    graphCtx.lineTo(w - padding, meltPoint.y);
+                    graphCtx.stroke();
+                    graphCtx.fillText(`${melt}°`, padding - 5, meltPoint.y + 4);
+                }
+
+                graphCtx.strokeStyle = 'rgba(239, 68, 68, 0.5)';
+                if (boilPoint.y < h - padding && boilPoint.y > padding/2) {
+                    graphCtx.moveTo(padding, boilPoint.y);
+                    graphCtx.lineTo(w - padding, boilPoint.y);
+                    graphCtx.stroke();
+                    graphCtx.fillText(`${boil}°`, padding - 5, boilPoint.y + 4);
+                }
+                graphCtx.setLineDash([]);
+
+                graphCtx.beginPath();
+                graphCtx.strokeStyle = currentSubstance.color;
+                graphCtx.lineWidth = 3;
+                let firstPoint = mapToGraph(0, calculateTemperatureFromEnergy(0));
+                graphCtx.moveTo(firstPoint.x, firstPoint.y);
+
+                for (let e = 1; e <= energySlider.max; e += 10) {
+                    const t = calculateTemperatureFromEnergy(e);
+                    const p = mapToGraph(e, t);
+                    graphCtx.lineTo(p.x, p.y);
+                }
+                graphCtx.stroke();
+                graphCtx.lineWidth = 1;
+
+                const currentPoint = mapToGraph(currentEnergy, calculatedTemp);
+                graphCtx.beginPath();
+                graphCtx.arc(currentPoint.x, currentPoint.y, 6, 0, 2 * Math.PI);
+                graphCtx.fillStyle = '#67e8f9';
+                graphCtx.fill();
+                graphCtx.strokeStyle = '#0e7490';
+                graphCtx.stroke();
+            }
+
+            function handleSubstanceChange() {
+                currentSubstance = substances[substanceSelect.value];
+                initParticles();
+            }
+
+            substanceSelect.addEventListener('change', handleSubstanceChange);
+            window.addEventListener('resize', setupCanvases);
+
+            setupCanvases();
+            mainUpdate();
+        });
+    </script>
+
+</body>
+</html>
